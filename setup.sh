@@ -171,6 +171,9 @@ else:
 
     echo "==> Running inner setup in $machine (/workspace)..."
     smolvm machine exec --name "$machine" -- bash /setup/setup.sh /workspace
+    # The installer puts opencode in ~/.opencode/bin (on PATH only via shell rc);
+    # symlink into /usr/local/bin so plain `machine exec -- opencode` works too.
+    smolvm machine exec --name "$machine" -- ln -sf /root/.opencode/bin/opencode /usr/local/bin/opencode
 
     [ -f "$CONFIG_DEST" ] || fail "config missing on host mount after VM setup: $CONFIG_DEST"
     echo "Done: scaffolded $TARGET inside machine $machine (stopped on exit)"
