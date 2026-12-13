@@ -7,7 +7,8 @@ canonical config into a target project, and install Matt Pocock skills there.
 
 Linux with `git`, `curl`, and `node`/`npx` already on PATH. `setup.sh`
 checks for them and fails before changing anything if they are missing;
-installing prerequisites is out of scope.
+installing prerequisites is out of scope (the one exception is `smolvm`
+in `--vm` mode, installed via its official installer — see VM mode).
 
 ## Usage
 
@@ -59,9 +60,10 @@ missing pieces fail fast with the remedy):
 
 - `smolvm` — installed via the official installer
   (`https://smolmachines.com/install.sh`) if not found on PATH or in
-  `~/.local/bin`.
-- On Linux, a writable `/dev/kvm` (e.g. `sudo usermod -aG kvm $USER`, then
-  log back in).
+  `~/.local/bin` / `~/.smolvm` (all other `--vm` prerequisites are checked
+  before this install runs).
+- On Linux, a writable `/dev/kvm` when present (e.g.
+  `sudo usermod -aG kvm $USER`, then log back in).
 - `SSH_AUTH_SOCK` set with keys loaded (`eval $(ssh-agent) && ssh-add`) —
   the SSH agent is forwarded into the guest.
 - A GitHub token for the guest `gh` credential: from `GH_TOKEN` or
@@ -69,8 +71,8 @@ missing pieces fail fast with the remedy):
 - Git identity (`user.name`/`user.email`) — propagated into the guest.
 - `python3` — used to read machine labels from `smolvm machine ls --json`.
 
-Machine identity: named `setup-<target-basename>` and labelled with the
-canonical target path. Re-running `--vm` on the same target reuses and
+Machine identity: named `setup-<slugified-basename>` (lowercased,
+non-alphanumerics become `-`) and labelled with the canonical target path. Re-running `--vm` on the same target reuses and
 updates that machine; a same-named machine belonging to a *different*
 project (same folder basename) is a collision and fails with instructions.
 
