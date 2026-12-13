@@ -12,7 +12,8 @@ installing prerequisites is out of scope.
 ## Usage
 
 ```bash
-./setup.sh [target-dir]   # target-dir defaults to the current directory
+./setup.sh [target-dir]        # target-dir defaults to the current directory
+./setup.sh --vm [target-dir]   # same steps inside a smolvm microVM (see below)
 ```
 
 The target directory must already exist. `setup.sh`:
@@ -38,6 +39,50 @@ Out of scope: provider authentication (`opencode auth login`), `git init`
 in the target, and the per-repo `/setup-matt-pocock-skills` workflow
 (AGENTS.md, `docs/agents/`, GitHub triage labels).
 
+## VM mode (`--vm`)
+
+```bash
+./setup.sh --vm [target-dir]
+```
+
+Runs the same three steps **inside a persistent smolvm microVM** declared
+by `<target>/Smolfile` (generated from `vm/Smolfile` in this repo, only if
+absent — never overwritten; note an already-created machine keeps its
+create-time configuration, so Smolfile edits need a machine delete to apply).
+The target is mounted at `/workspace` in the guest, so the config and skills
+land in the target directory on the host, while OpenCode itself installs
+inside the VM. The machine always ends stopped (even on failure); the script
+prints the `start` / `shell` / `exec … opencode` commands for next time.
+
+Extra host prerequisites for `--vm` (checked before anything is created;
+missing pieces fail fast with the remedy):
+
+- `smolvm` — installed via the official installer
+  (`https://smolmachines.com/install.sh`) if not found on PATH or in
+  `~/.local/bin`.
+- On Linux, a writable `/dev/kvm` (e.g. `sudo usermod -aG kvm $USER`, then
+  log back in).
+- `SSH_AUTH_SOCK` set with keys loaded (`eval $(ssh-agent) && ssh-add`) —
+  the SSH agent is forwarded into the guest.
+- A GitHub token for the guest `gh` credential: from `GH_TOKEN` or
+  `gh auth token` on the host (`gh` must be installed for the latter).
+- Git identity (`user.name`/`user.email`) — propagated into the guest.
+- `python3` — used to read machine labels from `smolvm machine ls --json`.
+
+Machine identity: named `setup-<target-basename>` and labelled with the
+canonical target path. Re-running `--vm` on the same target reuses and
+updates that machine; a same-named machine belonging to a *different*
+project (same folder basename) is a collision and fails with instructions.
+
+Credentials: real values never enter the guest. `gh` gets a smolvm
+credential binding (`GH_TOKEN` placeholder swapped only for
+`api.github.com`/`github.com` HTTPS requests) — values resolve from the
+environment of whatever process runs `machine start`, so export
+`GH_TOKEN` (or re-run `setup.sh --vm`) before manual starts. Git uses the
+forwarded SSH agent plus the propagated identity. OpenCode provider auth
+is **not** passed: run `opencode auth login` inside the guest on first use;
+it persists in the machine.
+
 ## Customizing
 
 - **Config template:** edit `opencode/opencode.json` in this repo. It is
@@ -45,6 +90,9 @@ in the target, and the per-repo `/setup-matt-pocock-skills` workflow
 - **Skills:** edit `skills.txt` (one skill name per line). The upstream
   "General" group from `mattpocock/skills` is intentionally excluded;
   add names there manually if wanted.
+- **VM template:** edit `vm/Smolfile` in this repo (guest image, network,
+  mounts, provisioning). Copied into each new target that lacks a
+  `Smolfile`.
 
 Generated per-target artifacts (`.agents/skills/`, `skills-lock.json`) are
 gitignored in this repo; when used on other projects they belong to those

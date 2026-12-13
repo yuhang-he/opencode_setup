@@ -1,0 +1,21 @@
+# smolvm machine declaration: generated into the target project by
+# `setup.sh --vm` (copied only if absent; edit freely, but note an
+# already-created machine keeps its create-time configuration).
+image = "node:22-bookworm-slim"
+net = true
+cpus = 4
+memory = 4096
+
+[network]
+block_private = true
+
+[dev]
+volumes = [".:/workspace"]
+workdir = "/workspace"
+init = [
+  "apt-get update -qq && apt-get install -yqq git curl ca-certificates tar gh >/dev/null",
+  "git config --system --add safe.directory '*'",
+]
+
+[auth]
+ssh_agent = true
