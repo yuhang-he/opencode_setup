@@ -1,0 +1,31 @@
+# Matt Pocock skills installed by setup.sh (one name per line).
+# Engineering + productivity skills from mattpocock/skills.
+# The upstream "General" group is intentionally excluded.
+# Maintained manually: add/remove names here as upstream changes.
+ask-matt
+code-review
+codebase-design
+diagnosing-bugs
+domain-modeling
+grill-with-docs
+implement
+implement-spec
+improve-codebase-architecture
+pr
+prototype
+research
+retro
+setup-matt-pocock-skills
+tdd
+to-spec
+to-tickets
+triage
+wayfinder
+wizard
+grill-me
+grilling
+handoff
+teach
+to-questionnaire
+wait-what
+writing-for-agents
