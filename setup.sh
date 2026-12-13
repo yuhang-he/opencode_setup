@@ -30,7 +30,8 @@ cleanup_vm() {
     smolvm machine stop --name "$machine" >/dev/null 2>&1 || true
     if [ "$rc" -ne 0 ]; then
         echo "Machine $machine was stopped. Inspect with 'smolvm machine logs --name $machine'," >&2
-        echo "then restart it with 'smolvm machine start --name $machine'." >&2
+        echo "then restart it with 'smolvm machine start --name $machine' and re-enter with" >&2
+        echo "'smolvm machine shell --name $machine'." >&2
     fi
 }
 
@@ -81,22 +82,25 @@ run_vm_setup() {
         GH_TOKEN_VALUE="$(gh auth token 2>/dev/null || true)"
     fi
     [ -n "$GH_TOKEN_VALUE" ] || fail "could not obtain a GitHub token (export GH_TOKEN or run 'gh auth login')"
-    export GH_TOKEN="$GH_TOKEN_VALUE"
-    GIT_NAME="$(git config --global user.name 2>/dev/null || git config user.name 2>/dev/null || true)"
-    GIT_EMAIL="$(git config --global user.email 2>/dev/null || git config user.email 2>/dev/null || true)"
+    GIT_NAME="$(git config --global user.name 2>/dev/null || true)"
+    GIT_EMAIL="$(git config --global user.email 2>/dev/null || true)"
+    if [ -z "$GIT_NAME" ] || [ -z "$GIT_EMAIL" ]; then
+        GIT_NAME="${GIT_NAME:-$(git -C "$TARGET" config user.name 2>/dev/null || true)}"
+        GIT_EMAIL="${GIT_EMAIL:-$(git -C "$TARGET" config user.email 2>/dev/null || true)}"
+    fi
     [ -n "$GIT_NAME" ] && [ -n "$GIT_EMAIL" ] || fail "git identity is unset on the host (set git config --global user.name/user.email first)"
     [ -f "$VM_TEMPLATE" ] || fail "Smolfile template missing: $VM_TEMPLATE"
     if ! command -v smolvm >/dev/null 2>&1; then
-        if [ -x "$HOME/.local/bin/smolvm" ]; then
-            export PATH="$HOME/.local/bin:$HOME/.smolvm:$PATH"
-        else
+        if [ ! -x "$HOME/.local/bin/smolvm" ] && [ ! -x "$HOME/.smolvm/smolvm" ]; then
             echo "==> Installing smolvm..."
             curl -fsSL https://smolmachines.com/install.sh | bash
-            export PATH="$HOME/.local/bin:$HOME/.smolvm:$PATH"
-            hash -r
         fi
+        export PATH="$HOME/.local/bin:$HOME/.smolvm:$PATH"
+        hash -r
     fi
     command -v smolvm >/dev/null 2>&1 || fail "smolvm is still not on PATH after install (looked in ~/.local/bin and ~/.smolvm)"
+    # Exported only now so the smolvm installer subprocess above never inherits it.
+    export GH_TOKEN="$GH_TOKEN_VALUE"
 
     local slug
     slug="$(basename "$TARGET" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
@@ -129,6 +133,11 @@ else:
         fail "machine '$machine' already exists for a different target ('$existing_label'); delete it with 'smolvm machine delete --name $machine -f' or free the other project first"
     fi
 
+    # Always stop the machine on exit (success or failure). Set before any
+    # mutation below so failures stop even a reused, already-running machine;
+    # the collision case above exits before this is set.
+    trap cleanup_vm EXIT
+
     # Smolfile in the target, only if absent.
     copy_if_absent "$VM_TEMPLATE" "$TARGET/Smolfile"
 
@@ -138,8 +147,10 @@ else:
         existing_state="created"
     fi
 
-    # Always stop the machine on exit (success or failure).
-    trap cleanup_vm EXIT
+    if [ "$action" = "reuse" ] && [ "$has_credentials" != "1" ]; then
+        # Labelled machine predates credential bindings: add the gh binding.
+        smolvm machine credentials add --name "$machine" --credential github=GH_TOKEN@api.github.com,github.com
+    fi
     if [ "$existing_state" != "running" ]; then
         echo "==> Starting $machine..."
         smolvm machine start --name "$machine"
