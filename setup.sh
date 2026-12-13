@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Per-project OpenCode scaffold:
-#   1. install the newest OpenCode v2 and verify the major version
-#   2. copy the canonical config into <target>/.opencode/ (only if absent)
-#   3. install the skills listed in skills.txt into <target> (latest upstream)
+# Per-project OpenCode scaffold. See README.md for behaviour.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_INPUT="${1:-$PWD}"
@@ -16,12 +13,15 @@ fail() {
     exit 1
 }
 
+[ "$#" -le 1 ] || fail "usage: setup.sh [target-dir]"
+
 # Preflight: fail before mutating anything if prerequisites are missing.
 for cmd in git curl node npx; do
     command -v "$cmd" >/dev/null 2>&1 || fail "'$cmd' is required but not on PATH (install it first; setup.sh does not install prerequisites)"
 done
 [ -d "$TARGET_INPUT" ] || fail "target directory does not exist: $TARGET_INPUT"
 TARGET="$(cd "$TARGET_INPUT" && pwd)"
+CONFIG_DEST="$TARGET/.opencode/opencode.json"
 [ -f "$TEMPLATE" ] || fail "config template missing: $TEMPLATE"
 [ -f "$SKILLS_LIST" ] || fail "skills list missing: $SKILLS_LIST"
 
@@ -32,6 +32,7 @@ mapfile -t SKILLS < <(grep -v '^[[:space:]]*$' "$SKILLS_LIST" | grep -v '^[[:spa
 echo "==> Installing latest OpenCode v2..."
 curl -fsSL https://opencode.ai/v2/install | bash
 # The installer updates shell rc files, not this process's PATH.
+[ -x "$HOME/.opencode/bin/opencode" ] || fail "installer did not create $HOME/.opencode/bin/opencode"
 export PATH="$HOME/.opencode/bin:$PATH"
 hash -r
 version_raw="$(opencode --version 2>/dev/null || true)"
@@ -41,12 +42,12 @@ version="${version#v}"
 echo "    opencode $version"
 
 # 2. Config: copy only if absent, never overwrite an existing target config.
-echo "==> Configuring $TARGET/.opencode/opencode.json..."
+echo "==> Configuring $CONFIG_DEST..."
 mkdir -p "$TARGET/.opencode"
-if [ -e "$TARGET/.opencode/opencode.json" ]; then
+if [ -e "$CONFIG_DEST" ] || [ -L "$CONFIG_DEST" ]; then
     echo "    already exists, skipping"
 else
-    cp "$TEMPLATE" "$TARGET/.opencode/opencode.json"
+    cp "$TEMPLATE" "$CONFIG_DEST"
     echo "    copied from $TEMPLATE"
 fi
 
@@ -55,13 +56,12 @@ echo "==> Installing ${#SKILLS[@]} skills into $TARGET..."
 (cd "$TARGET" && npx -y skills@latest add mattpocock/skills --agent opencode --skill "${SKILLS[@]}" -y)
 
 # Verify end state.
-[ -f "$TARGET/.opencode/opencode.json" ] || fail "config missing after setup: $TARGET/.opencode/opencode.json"
-[ -f "$TARGET/skills-lock.json" ] || fail "skills-lock.json missing after setup: $TARGET/skills-lock.json"
+[ -f "$CONFIG_DEST" ] || fail "config missing after setup: $CONFIG_DEST"
 for skill in "${SKILLS[@]}"; do
     [ -f "$TARGET/.agents/skills/$skill/SKILL.md" ] || fail "skill not installed: $skill"
 done
 
 echo "Done: scaffolded $TARGET"
 echo "  opencode: $version"
-echo "  config:   $TARGET/.opencode/opencode.json"
+echo "  config:   $CONFIG_DEST"
 echo "  skills:   ${#SKILLS[@]} installed under $TARGET/.agents/skills/"

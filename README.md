@@ -19,7 +19,10 @@ The target directory must already exist. `setup.sh`:
 
 1. Installs the latest OpenCode **v2** via the official v2 installer
    (`https://opencode.ai/v2/install`) on every run, then verifies
-   `opencode --version` reports a 2.x release.
+   `opencode --version` reports a 2.x release. The installer also adds
+   `~/.opencode/bin` to your shell rc PATH — open a new terminal (or
+   `exec $SHELL`) to pick it up; an older `opencode` earlier on PATH may
+   still win in existing shells.
 2. Copies `opencode/opencode.json` (the canonical config template in this
    repo) to `<target>/.opencode/opencode.json` — only if that file does not
    already exist. Existing target configs are never overwritten.
