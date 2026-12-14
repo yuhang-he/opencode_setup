@@ -34,52 +34,70 @@ def verdict(name, roundtrip_ok):
 
 
 def main():
+    def failed():
+        print("device_kind=none")
+        print("result=FAILED")
+        return 1
+
     try:
         lib = ctypes.CDLL(SHIM)
     except OSError as exc:
         print(f"load_shim -> FAILED {exc}")
         print("machine was likely started without --cuda, or guest is not glibc")
-        print("device_kind=none")
-        print("result=FAILED")
-        return 1
+        return failed()
     print(f"load_shim -> ok {SHIM}")
 
     rc = lib.cuInit(0)
     print("cuInit ->", rc)
     if rc != 0:
-        print("device_kind=none")
-        print("result=FAILED")
-        return 1
+        return failed()
 
     count = ctypes.c_int(-1)
     rc = lib.cuDeviceGetCount(ctypes.byref(count))
     print("cuDeviceGetCount ->", rc, "count =", count.value)
+    if rc != 0 or count.value < 1:
+        return failed()
 
     buf = ctypes.create_string_buffer(128)
     rc = lib.cuDeviceGetName(buf, 128, 0)
     name = buf.value.decode(errors="replace")
     print("cuDeviceGetName ->", rc, "name =", name)
+    if rc != 0:
+        return failed()
 
     ctx = ctypes.c_void_p()
     rc = lib.cuCtxCreate_v2(ctypes.byref(ctx), 0, 0)
     print("cuCtxCreate ->", rc)
+    if rc != 0:
+        return failed()
 
     free, total = ctypes.c_size_t(), ctypes.c_size_t()
     rc = lib.cuMemGetInfo_v2(ctypes.byref(free), ctypes.byref(total))
     print("cuMemGetInfo ->", rc, "total MiB =", total.value // (1024 * 1024))
+    if rc != 0:
+        return failed()
 
+    # Non-zero-varying payload over the whole 1 MiB, so a partial transfer
+    # beyond any prefix shows up in the full comparison below.
     n = 1024 * 1024
-    src = (ctypes.c_ubyte * n)(*([7] * 16 + [0] * (n - 16)))
+    src_bytes = (bytes(range(251)) * (n // 251 + 1))[:n]
+    src = (ctypes.c_ubyte * n).from_buffer_copy(src_bytes)
     dptr = ctypes.c_void_p()
     rc = lib.cuMemAlloc_v2(ctypes.byref(dptr), ctypes.c_size_t(n))
     print("cuMemAlloc   ->", rc)
+    if rc != 0:
+        return failed()
     rc = lib.cuMemcpyHtoD_v2(dptr, src, ctypes.c_size_t(n))
     print("cuMemcpyHtoD ->", rc)
+    if rc != 0:
+        return failed()
     dst = (ctypes.c_ubyte * n)()
     rc = lib.cuMemcpyDtoH_v2(dst, dptr, ctypes.c_size_t(n))
     print("cuMemcpyDtoH ->", rc)
-    roundtrip_ok = list(dst[:16]) == [7] * 16
-    print("roundtrip first 16 bytes match:", roundtrip_ok)
+    if rc != 0:
+        return failed()
+    roundtrip_ok = ctypes.string_at(ctypes.addressof(dst), n) == src_bytes
+    print("roundtrip 1 MiB matches:", roundtrip_ok)
     lib.cuMemFree_v2(dptr)
 
     kind = classify_device(name)

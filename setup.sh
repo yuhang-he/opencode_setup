@@ -103,13 +103,14 @@ run_vm_setup() {
         # silently serves a CPU emulation device, so never proceed blind.
         # /dev/nvidia* is deliberately not checked: absent under WSL2 and
         # inside --cuda guests by design.
+        [ "$(uname -s)" = Linux ] || fail "--cuda requires a Linux host (this setup's VM mode is Linux-oriented; macOS has no CUDA driver for smolvm to reach)"
         [ -r /dev/kvm ] && [ -w /dev/kvm ] || fail "--cuda requires Linux with an accessible /dev/kvm (enable nested virtualization if absent; if present but not writable: 'sudo usermod -aG kvm \$USER' and log back in)"
         command -v nvidia-smi >/dev/null 2>&1 || fail "--cuda requires an NVIDIA GPU with a working driver, but nvidia-smi is not on PATH (install the NVIDIA driver first)"
-        nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | grep -q . || fail "nvidia-smi reported no NVIDIA device on this host; --cuda has no GPU to reach"
-        local ldc=""
-        ldc="$(command -v ldconfig 2>/dev/null || true)"
-        for c in /sbin/ldconfig /usr/sbin/ldconfig; do [ -n "$ldc" ] || { [ -x "$c" ] && ldc="$c"; }; done
-        [ -n "$ldc" ] && "$ldc" -p 2>/dev/null | grep -q 'libcuda\.so\.1' || fail "libcuda.so.1 is not in this host's loader cache (ldconfig -p); --cuda loads the host NVIDIA driver library and without it reaches a CPU emulation device: install/fix the NVIDIA driver first"
+        nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | grep -q . || fail "nvidia-smi reported no NVIDIA device on this host (check 'nvidia-smi -L' and that the NVIDIA driver is loaded for this OS/session); --cuda has no GPU to reach"
+        local ldconfig_path=""
+        ldconfig_path="$(command -v ldconfig 2>/dev/null || true)"
+        for candidate in /sbin/ldconfig /usr/sbin/ldconfig; do [ -n "$ldconfig_path" ] || { [ -x "$candidate" ] && ldconfig_path="$candidate"; }; done
+        [ -n "$ldconfig_path" ] && "$ldconfig_path" -p 2>/dev/null | grep -q 'libcuda\.so\.1' || fail "libcuda.so.1 is not in this host's loader cache (ldconfig -p); --cuda loads the host NVIDIA driver library and without it reaches a CPU emulation device: install/fix the NVIDIA driver first"
         [ -f "$CUDA_PROBE" ] || fail "CUDA probe missing: $CUDA_PROBE"
     fi
     if ! command -v smolvm >/dev/null 2>&1; then
@@ -156,9 +157,15 @@ else:
         fail "machine '$machine' already exists for a different target ('$existing_label'); delete it with 'smolvm machine delete --name $machine -f' or free the other project first"
     fi
 
-    # CUDA mismatch on a reused machine: fail before any mutation/trap.
-    # Absent label predates --cuda support and means false. The flag is the
-    # source of truth; a hand-edited Smolfile cuda=true is for manual
+    # Always stop the machine on exit (success or failure). Set before any
+    # mutation below so failures stop even a reused, already-running machine;
+    # the collision case above exits before this is set.
+    trap cleanup_vm EXIT
+
+    # CUDA mismatch on a reused machine: fail before any mutation (the trap
+    # above still stops a running machine, per the guarantee). Absent label
+    # predates --cuda support and means false. The flag is the source of
+    # truth; a hand-edited Smolfile cuda=true is for manual
     # `machine create -s Smolfile` only, do not mix (see README).
     local cuda_label=false
     [ "$CUDA" = 1 ] && cuda_label=true
@@ -168,11 +175,6 @@ else:
             fail "machine '$machine' was created with opencode-setup-cuda=$existing_cuda but this run requested --cuda=$cuda_label; machine configuration is create-time immutable: delete it with 'smolvm machine delete --name $machine -f' and re-run with the matching flag combination"
         fi
     fi
-
-    # Always stop the machine on exit (success or failure). Set before any
-    # mutation below so failures stop even a reused, already-running machine;
-    # the collision case above exits before this is set.
-    trap cleanup_vm EXIT
 
     # Smolfile in the target, only if absent.
     copy_if_absent "$VM_TEMPLATE" "$TARGET/Smolfile"

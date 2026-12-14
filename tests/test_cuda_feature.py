@@ -21,35 +21,36 @@ def load_probe():
 
 
 class ProbeVerdictTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = load_probe()
+
     def test_real_gpu_classifies_as_gpu(self):
-        probe = load_probe()
-        self.assertEqual(probe.classify_device("NVIDIA GeForce RTX 3060"), "gpu")
+        self.assertEqual(
+            self.probe.classify_device("NVIDIA GeForce RTX 3060"), "gpu"
+        )
 
     def test_cpu_emulation_device_is_named(self):
-        probe = load_probe()
         self.assertEqual(
-            probe.classify_device("smolvm CPU emulation device"), "cpu_emulation"
+            self.probe.classify_device("smolvm CPU emulation device"),
+            "cpu_emulation",
         )
 
     def test_empty_name_is_none(self):
-        probe = load_probe()
-        self.assertEqual(probe.classify_device(""), "none")
+        self.assertEqual(self.probe.classify_device(""), "none")
 
     def test_gpu_with_roundtrip_passes(self):
-        probe = load_probe()
-        self.assertEqual(probe.verdict("NVIDIA A10", True), "cuda_ok")
+        self.assertEqual(self.probe.verdict("NVIDIA A10", True), "cuda_ok")
 
     def test_cpu_emulation_never_passes_even_with_roundtrip(self):
         # Upstream trap: the emulation backend returns matching bytes too.
-        probe = load_probe()
         self.assertEqual(
-            probe.verdict("smolvm CPU emulation device", True),
+            self.probe.verdict("smolvm CPU emulation device", True),
             "cpu_emulation_not_gpu",
         )
 
     def test_gpu_without_roundtrip_fails(self):
-        probe = load_probe()
-        self.assertEqual(probe.verdict("NVIDIA A10", False), "FAILED")
+        self.assertEqual(self.probe.verdict("NVIDIA A10", False), "FAILED")
 
 
 class CliParsingTest(unittest.TestCase):
