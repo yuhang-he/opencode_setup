@@ -7,7 +7,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATE="$SCRIPT_DIR/opencode/opencode.json"
 SKILLS_LIST="$SCRIPT_DIR/skills.txt"
 VM_TEMPLATE="$SCRIPT_DIR/vm/Smolfile"
-USAGE="usage: setup.sh [--vm] [target-dir]"
+CUDA_PROBE="$SCRIPT_DIR/vm/cuda_probe.py"
+USAGE="usage: setup.sh [--vm [--cuda]] [target-dir]"
 
 fail() {
     echo "error: $*" >&2
@@ -36,12 +37,17 @@ cleanup_vm() {
 }
 
 MODE=host
+CUDA=0
 TARGET_INPUT=""
 for arg in "$@"; do
     case "$arg" in
         --vm)
             [ "$MODE" = host ] || fail "$USAGE"
             MODE=vm
+            ;;
+        --cuda)
+            [ "$CUDA" = 0 ] || fail "$USAGE"
+            CUDA=1
             ;;
         --help | -h)
             echo "$USAGE"
@@ -56,6 +62,7 @@ for arg in "$@"; do
             ;;
     esac
 done
+[ "$CUDA" = 0 ] || [ "$MODE" = vm ] || fail "$USAGE"
 TARGET_INPUT="${TARGET_INPUT:-$PWD}"
 
 [ -d "$TARGET_INPUT" ] || fail "target directory does not exist: $TARGET_INPUT"
@@ -90,6 +97,21 @@ run_vm_setup() {
     fi
     [ -n "$GIT_NAME" ] && [ -n "$GIT_EMAIL" ] || fail "git identity is unset on the host (set git config --global user.name/user.email first)"
     [ -f "$VM_TEMPLATE" ] || fail "Smolfile template missing: $VM_TEMPLATE"
+    if [ "$CUDA" = 1 ]; then
+        # Strict CUDA host preflight (upstream criteria), before the smolvm
+        # install below mutates anything. Without host libcuda, smolvm
+        # silently serves a CPU emulation device, so never proceed blind.
+        # /dev/nvidia* is deliberately not checked: absent under WSL2 and
+        # inside --cuda guests by design.
+        [ -r /dev/kvm ] && [ -w /dev/kvm ] || fail "--cuda requires Linux with an accessible /dev/kvm (enable nested virtualization if absent; if present but not writable: 'sudo usermod -aG kvm \$USER' and log back in)"
+        command -v nvidia-smi >/dev/null 2>&1 || fail "--cuda requires an NVIDIA GPU with a working driver, but nvidia-smi is not on PATH (install the NVIDIA driver first)"
+        nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | grep -q . || fail "nvidia-smi reported no NVIDIA device on this host; --cuda has no GPU to reach"
+        local ldc=""
+        ldc="$(command -v ldconfig 2>/dev/null || true)"
+        for c in /sbin/ldconfig /usr/sbin/ldconfig; do [ -n "$ldc" ] || { [ -x "$c" ] && ldc="$c"; }; done
+        [ -n "$ldc" ] && "$ldc" -p 2>/dev/null | grep -q 'libcuda\.so\.1' || fail "libcuda.so.1 is not in this host's loader cache (ldconfig -p); --cuda loads the host NVIDIA driver library and without it reaches a CPU emulation device: install/fix the NVIDIA driver first"
+        [ -f "$CUDA_PROBE" ] || fail "CUDA probe missing: $CUDA_PROBE"
+    fi
     if ! command -v smolvm >/dev/null 2>&1; then
         if [ ! -x "$HOME/.local/bin/smolvm" ] && [ ! -x "$HOME/.smolvm/smolvm" ]; then
             echo "==> Installing smolvm..."
@@ -116,6 +138,7 @@ name = os.environ["MACHINE"]
 for m in json.load(sys.stdin):
     if m.get("name") == name:
         print(m.get("labels", {}).get("opencode-setup-target", ""))
+        print(m.get("labels", {}).get("opencode-setup-cuda", ""))
         print(m.get("state", ""))
         print(1 if m.get("credentials") else 0)
         break
@@ -123,7 +146,7 @@ else:
     print("__absent__")
 ')
     [ "${#lookup[@]}" -ge 1 ] || fail "could not list smolvm machines to check for an existing '$machine'"
-    local existing_label="${lookup[0]}" existing_state="${lookup[1]:-}" has_credentials="${lookup[2]:-0}" action
+    local existing_label="${lookup[0]}" existing_state="${lookup[2]:-}" has_credentials="${lookup[3]:-0}" existing_cuda="${lookup[1]:-}" action
     if [ "$existing_label" = "__absent__" ]; then
         action="create"
     elif [ "$existing_label" = "$TARGET" ]; then
@@ -131,6 +154,19 @@ else:
         echo "==> Reusing machine $machine for $TARGET..."
     else
         fail "machine '$machine' already exists for a different target ('$existing_label'); delete it with 'smolvm machine delete --name $machine -f' or free the other project first"
+    fi
+
+    # CUDA mismatch on a reused machine: fail before any mutation/trap.
+    # Absent label predates --cuda support and means false. The flag is the
+    # source of truth; a hand-edited Smolfile cuda=true is for manual
+    # `machine create -s Smolfile` only, do not mix (see README).
+    local cuda_label=false
+    [ "$CUDA" = 1 ] && cuda_label=true
+    if [ "$action" = reuse ]; then
+        [ "$existing_cuda" = true ] || existing_cuda=false
+        if [ "$existing_cuda" != "$cuda_label" ]; then
+            fail "machine '$machine' was created with opencode-setup-cuda=$existing_cuda but this run requested --cuda=$cuda_label; machine configuration is create-time immutable: delete it with 'smolvm machine delete --name $machine -f' and re-run with the matching flag combination"
+        fi
     fi
 
     # Always stop the machine on exit (success or failure). Set before any
@@ -143,7 +179,9 @@ else:
 
     if [ "$action" = "create" ]; then
         echo "==> Creating machine $machine..."
-        (cd "$TARGET" && smolvm machine create --name "$machine" -s Smolfile --label "opencode-setup-target=$TARGET" --credential github=GH_TOKEN@api.github.com,github.com)
+        local -a create_cuda=()
+        [ "$CUDA" = 1 ] && create_cuda=(--cuda)
+        (cd "$TARGET" && smolvm machine create --name "$machine" -s Smolfile "${create_cuda[@]}" --label "opencode-setup-target=$TARGET" --label "opencode-setup-cuda=$cuda_label" --credential github=GH_TOKEN@api.github.com,github.com)
         existing_state="created"
     fi
 
@@ -166,6 +204,9 @@ else:
     smolvm machine cp "$SCRIPT_DIR/setup.sh" "$machine:/setup/setup.sh"
     smolvm machine cp "$SKILLS_LIST" "$machine:/setup/skills.txt"
     smolvm machine cp "$TEMPLATE" "$machine:/setup/opencode/opencode.json"
+    if [ "$CUDA" = 1 ]; then
+        smolvm machine cp "$CUDA_PROBE" "$machine:/setup/cuda_probe.py"
+    fi
     smolvm machine exec --name "$machine" -- git config --global user.name "$GIT_NAME"
     smolvm machine exec --name "$machine" -- git config --global user.email "$GIT_EMAIL"
 
@@ -175,8 +216,18 @@ else:
     # symlink into /usr/local/bin so plain `machine exec -- opencode` works too.
     smolvm machine exec --name "$machine" -- ln -sf /root/.opencode/bin/opencode /usr/local/bin/opencode
 
+    if [ "$CUDA" = 1 ]; then
+        # Guest image ships no python3; apt lists are already updated by the
+        # Smolfile init. Probe failure exits non-zero and fails setup (the
+        # trap stops the machine; it is not deleted).
+        echo "==> Verifying CUDA in $machine..."
+        smolvm machine exec --name "$machine" -- apt-get install -yqq python3 >/dev/null
+        smolvm machine exec --name "$machine" -- python3 /setup/cuda_probe.py
+    fi
+
     [ -f "$CONFIG_DEST" ] || fail "config missing on host mount after VM setup: $CONFIG_DEST"
     echo "Done: scaffolded $TARGET inside machine $machine (stopped on exit)"
+    [ "$CUDA" = 0 ] || echo "  cuda: probe passed in guest (CUDA remoting; no nvidia-smi or /dev/nvidia* inside the guest by design)"
     echo "  start:  smolvm machine start --name $machine"
     echo "  shell:  smolvm machine shell --name $machine"
     echo "  agent:  smolvm machine exec --name $machine -it -- opencode   # run 'opencode auth login' inside the guest first"

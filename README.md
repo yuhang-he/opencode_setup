@@ -15,6 +15,7 @@ in `--vm` mode, installed via its official installer — see VM mode).
 ```bash
 ./setup.sh [target-dir]        # target-dir defaults to the current directory
 ./setup.sh --vm [target-dir]   # same steps inside a smolvm microVM (see below)
+./setup.sh --vm --cuda [target-dir]  # VM mode plus CUDA remoting (see below)
 ```
 
 The target directory must already exist. `setup.sh`:
@@ -84,6 +85,52 @@ environment of whatever process runs `machine start`, so export
 forwarded SSH agent plus the propagated identity. OpenCode provider auth
 is **not** passed: run `opencode auth login` inside the guest on first use;
 it persists in the machine.
+
+### CUDA mode (`--vm --cuda`)
+
+```bash
+./setup.sh --vm --cuda [target-dir]
+```
+
+Enables smolvm **CUDA API remoting** for the guest: CUDA Driver/Runtime
+calls are forwarded over vsock to a host daemon that owns the real NVIDIA
+GPU. This is not GPU passthrough and not the Vulkan `--gpu` path (graphics
+via virtio-gpu/Venus, a separate smolvm feature this setup does not offer).
+`--cuda` requires `--vm`, may not be repeated, and installs no CUDA toolkit
+or ML frameworks — expose-and-verify only; install what your project needs
+inside the guest yourself. GPU access is mediated by host processes, so
+isolation is process-level, not a hardware boundary, and VMs sharing one
+host GPU contend for VRAM.
+
+Stricter host prerequisites, checked before anything is created or even
+before `smolvm` itself is installed (missing pieces fail fast with the
+remedy): Linux with a readable/writable `/dev/kvm` (on WSL2 this needs
+nested virtualization working plus the `kvm` group — see the `/dev/kvm`
+bullet above), `nvidia-smi` reporting an NVIDIA device, and `libcuda.so.1`
+in the host loader cache (`ldconfig -p`). `/dev/nvidia*` is deliberately
+*not* checked: it is legitimately absent under WSL2. Without host
+`libcuda`, smolvm would silently serve a fake **CPU emulation device**
+(1024 MiB, round trip also "passing", exit code 0) — that is why the
+preflight exists and why success is never inferred from exit codes.
+
+Inside the guest there is likewise **no NVIDIA driver, no `nvidia-smi`,
+and no `/dev/nvidia*` — by design**. A glibc compatibility shim is injected
+at `/opt/smolvm-cuda`. After the inner setup, `setup.sh` apt-installs
+`python3` in the guest and runs `vm/cuda_probe.py`, which loads the shim
+by absolute path and asserts a real device name (not the CPU emulation
+device) *and* a 1 MiB device-memory round trip. Probe failure fails the
+run; the machine is stopped (not deleted) for inspection.
+
+Machine state: the `opencode-setup-cuda=true|false` label recorded at
+create time is the source of truth (machines created before this feature
+have no label and count as `false`). Re-running with the wrong `--cuda`
+combination for an existing machine fails before changing anything —
+delete the machine (`smolvm machine delete --name <machine> -f`) and
+re-run; machine configuration is create-time immutable. A hand-edited
+`cuda = true` in a target `Smolfile` works for manual
+`smolvm machine create -s Smolfile` runs only — do not mix it with
+`setup.sh --vm` runs, which label machines from the flag. Machines created
+with `--cuda` keep CUDA across later manual `machine start`s.
 
 ## Customizing
 

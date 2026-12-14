@@ -6,6 +6,7 @@ user = "root"
 net = true
 cpus = 4
 memory = 4096
+# cuda = true  # CUDA remoting; normally enabled by `setup.sh --vm --cuda` (--cuda at create), see README
 
 [network]
 block_private = true
