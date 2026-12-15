@@ -62,8 +62,5 @@
     { "action": "shell", "resource": "gh workflow view *", "effect": "allow" },
     { "action": "shell", "resource": "gh workflow list *", "effect": "allow" },
     { "action": "shell", "resource": "gh status *", "effect": "allow" }
-  ],
-  "plugins": [
-    "@dietrichgebert/ponytail"
   ]
 }
