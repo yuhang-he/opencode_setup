@@ -28,7 +28,11 @@ The target directory must already exist. `setup.sh`:
    still win in existing shells.
 2. Copies `opencode/opencode.json` (the canonical config template in this
    repo) to `<target>/.opencode/opencode.json` — only if that file does not
-   already exist. Existing target configs are never overwritten.
+   already exist. Existing target configs are never overwritten. Likewise
+   copies `opencode/AGENTS.md` to the global config
+   (`${XDG_CONFIG_HOME:-~/.config}/opencode/AGENTS.md`) only if absent;
+   in `--vm` mode the same file is copied into the guest, where the inner
+   setup installs it into the guest's global config.
 3. Installs the skills named in `skills.txt` from `mattpocock/skills`
    (latest upstream each run) into `<target>/.agents/skills/` via
    `npx skills`. Re-running updates the installed skills but still never
@@ -136,6 +140,9 @@ with `--cuda` keep CUDA across later manual `machine start`s.
 
 - **Config template:** edit `opencode/opencode.json` in this repo. It is
   copied into each new target that lacks `.opencode/opencode.json`.
+- **Global AGENTS template:** edit `opencode/AGENTS.md` in this repo. It is
+  copied to the global config dir only if that file does not already exist
+  (existing global files are never overwritten).
 - **Skills:** edit `skills.txt` (one skill name per line). The upstream
   "General" group from `mattpocock/skills` is intentionally excluded;
   add names there manually if wanted.

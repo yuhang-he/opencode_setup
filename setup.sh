@@ -5,6 +5,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATE="$SCRIPT_DIR/opencode/opencode.json"
+GLOBAL_AGENTS_TEMPLATE="$SCRIPT_DIR/opencode/AGENTS.md"
+GLOBAL_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+GLOBAL_AGENTS="$GLOBAL_CONFIG_DIR/AGENTS.md"
 SKILLS_LIST="$SCRIPT_DIR/skills.txt"
 VM_TEMPLATE="$SCRIPT_DIR/vm/Smolfile"
 CUDA_PROBE="$SCRIPT_DIR/vm/cuda_probe.py"
@@ -69,6 +72,7 @@ TARGET_INPUT="${TARGET_INPUT:-$PWD}"
 TARGET="$(cd "$TARGET_INPUT" && pwd -P)"
 CONFIG_DEST="$TARGET/.opencode/opencode.json"
 [ -f "$TEMPLATE" ] || fail "config template missing: $TEMPLATE"
+[ -f "$GLOBAL_AGENTS_TEMPLATE" ] || fail "global AGENTS.md template missing: $GLOBAL_AGENTS_TEMPLATE"
 [ -f "$SKILLS_LIST" ] || fail "skills list missing: $SKILLS_LIST"
 
 run_vm_setup() {
@@ -206,6 +210,7 @@ else:
     smolvm machine cp "$SCRIPT_DIR/setup.sh" "$machine:/setup/setup.sh"
     smolvm machine cp "$SKILLS_LIST" "$machine:/setup/skills.txt"
     smolvm machine cp "$TEMPLATE" "$machine:/setup/opencode/opencode.json"
+    smolvm machine cp "$GLOBAL_AGENTS_TEMPLATE" "$machine:/setup/opencode/AGENTS.md"
     if [ "$CUDA" = 1 ]; then
         smolvm machine cp "$CUDA_PROBE" "$machine:/setup/cuda_probe.py"
     fi
@@ -265,6 +270,8 @@ echo "    opencode $version"
 # 2. Config: copy only if absent, never overwrite an existing target config.
 echo "==> Configuring $CONFIG_DEST..."
 copy_if_absent "$TEMPLATE" "$CONFIG_DEST"
+echo "==> Configuring global $GLOBAL_AGENTS..."
+copy_if_absent "$GLOBAL_AGENTS_TEMPLATE" "$GLOBAL_AGENTS"
 
 # 3. Skills: latest upstream every run; re-running updates the target's installed skills.
 echo "==> Installing ${#SKILLS[@]} skills into $TARGET..."
@@ -272,6 +279,7 @@ echo "==> Installing ${#SKILLS[@]} skills into $TARGET..."
 
 # Verify end state.
 [ -f "$CONFIG_DEST" ] || fail "config missing after setup: $CONFIG_DEST"
+[ -f "$GLOBAL_AGENTS" ] || fail "global AGENTS.md missing after setup: $GLOBAL_AGENTS"
 for skill in "${SKILLS[@]}"; do
     [ -f "$TARGET/.agents/skills/$skill/SKILL.md" ] || fail "skill not installed: $skill"
 done
@@ -279,4 +287,5 @@ done
 echo "Done: scaffolded $TARGET"
 echo "  opencode: $version"
 echo "  config:   $CONFIG_DEST"
+echo "  agents:   $GLOBAL_AGENTS"
 echo "  skills:   ${#SKILLS[@]} installed under $TARGET/.agents/skills/"
